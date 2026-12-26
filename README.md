@@ -9,6 +9,22 @@ screen.
 > any time, and modifying the client may violate Discord's Terms of Service.
 > Use at your own discretion.
 
+## Where to get the files
+
+- **To use Pawcord:** download `Pawcord.zip` and `SHA256SUMS.txt` from the
+  [Releases page](https://github.com/jekooo2814/Pawcord/releases). `Pawcord.zip` contains `pawcord-auto.py`,
+  `Pawcord Auto.bat`, `launcher.exe`, `payload.dll`, `README.md`, `LICENSE`
+  and `requirements.txt`. Extract it to a normal folder (for example
+  `C:\Pawcord`) and use the files from there.
+- **The repository "Code" tab only has the Python script, batch wrapper,
+  documentation and tooling.** `launcher.exe` and `payload.dll` are not tracked
+  in git, so a plain `git clone` alone will **not** run the bypass. If you
+  clone the repository, copy `launcher.exe` and `payload.dll` from the release
+  zip into the same folder as `pawcord-auto.py`.
+- The Rust source code for `launcher.exe` and `payload.dll` is not included in
+  this repository, so they cannot be rebuilt from source here. Use the release
+  zip and verify it against the matching `SHA256SUMS.txt`.
+
 ## What this does, in plain terms
 
 - **Fixes the local "No Access" screen in Phoenix.** Phoenix shows "No Access"
@@ -29,8 +45,10 @@ screen.
 ## Quick start (for non-technical users)
 
 1. Download the latest `Pawcord.zip` **and** `SHA256SUMS.txt` from the repo's
-   Releases page. (If no release is published yet, the scripts alone are not
-   enough: you need `launcher.exe` and `payload.dll` next to `pawcord-auto.py`.)
+   Releases page. The zip contains the script plus `launcher.exe` and
+   `payload.dll`; without those two binaries the script cannot launch the
+   patched client. If you cloned the repo instead, copy both binaries from the
+   release zip next to `pawcord-auto.py`.
 2. Verify the zip (optional but recommended) and extract it to a normal folder,
    for example `C:\Pawcord`. Do not extract it inside the Discord folder.
 3. Install **Python 3.10+** from https://www.python.org/downloads/ and tick
