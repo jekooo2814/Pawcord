@@ -29,7 +29,8 @@ screen.
 ## Quick start (for non-technical users)
 
 1. Download the latest `Pawcord.zip` **and** `SHA256SUMS.txt` from the repo's
-   Releases page.
+   Releases page. (If no release is published yet, the scripts alone are not
+   enough: you need `launcher.exe` and `payload.dll` next to `pawcord-auto.py`.)
 2. Verify the zip (optional but recommended) and extract it to a normal folder,
    for example `C:\Pawcord`. Do not extract it inside the Discord folder.
 3. Install **Python 3.10+** from https://www.python.org/downloads/ and tick
@@ -61,8 +62,10 @@ your Discord account or anything stored on Discord's servers.
 - Unofficial, non-commercial project. No Discord logos, assets or binaries are
   bundled; `Pawcord.zip` contains only Pawcord's own script, prebuilt
   `launcher.exe` and `payload.dll`, and documentation.
-- Does not bypass Discord authentication, read credentials/tokens, make network
-  requests of its own, or alter server-side permissions.
+- Does not bypass Discord authentication or read credentials/tokens, and does
+  not alter server-side permissions. The Python patcher makes no network
+  requests. `launcher.exe` only contacts Discord's official update endpoint if
+  Phoenix is not installed locally, in order to download Phoenix itself.
 - Patches only the locally installed Phoenix client and creates a backup in
   `backup/` so you can restore it with `--restore`.
 
@@ -76,9 +79,10 @@ your Discord account or anything stored on Discord's servers.
 | `payload.dll` | Prebuilt binary: loaded inside Phoenix, patches the access check in memory. |
 
 `launcher.exe` and `payload.dll` are prebuilt Windows x64 artifacts distributed
-through GitHub Releases. They are not tracked in this repository; download the
-release zip (or place your own copies next to `pawcord-auto.py`). Verify the
-downloaded zip against `SHA256SUMS.txt` from the same release.
+through GitHub Releases. They are not tracked in this repository, and their
+Rust source code is not included here; download the release zip (or place your
+own copies next to `pawcord-auto.py`). Verify the downloaded zip against
+`SHA256SUMS.txt` from the same release.
 
 ## Requirements
 
