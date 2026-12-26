@@ -18,6 +18,12 @@ dist/
 *.dll
 *.zip
 
+# Rust build output and local reverse-engineering scratch
+native/target/
+analysis/
+native/test-local/
+native/test-run/
+
 # OS / editors
 Thumbs.db
 .DS_Store

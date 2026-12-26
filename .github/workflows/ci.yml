@@ -19,3 +19,5 @@ jobs:
         run: python -m py_compile pawcord-auto.py tests/test_pawcord_auto.py
       - name: Test
         run: python -m unittest discover -s tests -v
+      - name: Build native (Rust)
+        run: cargo build --release --manifest-path native/Cargo.toml

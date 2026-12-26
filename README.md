@@ -16,14 +16,19 @@ screen.
   `Pawcord Auto.bat`, `launcher.exe`, `payload.dll`, `README.md`, `LICENSE`
   and `requirements.txt`. Extract it to a normal folder (for example
   `C:\Pawcord`) and use the files from there.
-- **The repository "Code" tab only has the Python script, batch wrapper,
-  documentation and tooling.** `launcher.exe` and `payload.dll` are not tracked
-  in git, so a plain `git clone` alone will **not** run the bypass. If you
-  clone the repository, copy `launcher.exe` and `payload.dll` from the release
-  zip into the same folder as `pawcord-auto.py`.
-- The Rust source code for `launcher.exe` and `payload.dll` is not included in
-  this repository, so they cannot be rebuilt from source here. Use the release
-  zip and verify it against the matching `SHA256SUMS.txt`.
+- **The repository "Code" tab has the Python script, batch wrapper,
+  documentation/tooling and the reconstructed Rust source in `native/`.**
+  `launcher.exe` and `payload.dll` are still ignored by git, so a plain
+  `git clone` alone will **not** run the bypass. Either build them from
+  `native/` (see [Development](#development)) or copy both binaries from the
+  release zip next to `pawcord-auto.py`.
+- The Rust source in `native/` was reconstructed from the released v1.0.0
+  binaries using REA/Ghidra. The access-gate patch, launcher injection, Phoenix
+  download and log reporting are reconstructed. The optional theme/colour
+  recolour engine in v1.0.0 (`recolor.rs`/`SemanticColors` analysis) is not
+  fully reproduced; rebuilding from this source leaves the colour palette
+  unchanged while the v1.0.0 release binary still applies themes. Verify
+  downloaded releases against the matching `SHA256SUMS.txt`.
 
 ## What this does, in plain terms
 
@@ -40,7 +45,8 @@ screen.
 - **Survives Discord updates.** Discord re-downloads Phoenix after updates, so
   just run `Pawcord Auto.bat` again; it finds the new build automatically.
 - **Optional theme/colors:** `payload.dll` also carries Pawcord's in-client
-  theme patching on top of the access-gate fix.
+  theme patching on top of the access-gate fix. (Present in the v1.0.0 release
+  binary; the reconstructed source only logs theme colours for now.)
 
 ## Quick start (for non-technical users)
 
@@ -93,14 +99,20 @@ your Discord account or anything stored on Discord's servers.
 |---|---|
 | `pawcord-auto.py` | Re-scans the installed Phoenix build, patches the gate, updates `payload.dll`, launches. |
 | `Pawcord Auto.bat` | Double-click wrapper for `pawcord-auto.py`. |
-| `launcher.exe` | Prebuilt binary: starts Phoenix suspended, injects `payload.dll`, resumes it, reports the patch result. |
-| `payload.dll` | Prebuilt binary: loaded inside Phoenix, patches the access check in memory. |
+| `launcher.exe` | Prebuilt binary (source in `native/launcher/`): starts Phoenix suspended, injects `payload.dll`, resumes it, reports the patch result. |
+| `payload.dll` | Prebuilt binary (source in `native/payload/`): loaded inside Phoenix, patches the access check in memory. |
 
-`launcher.exe` and `payload.dll` are prebuilt Windows x64 artifacts distributed
-through GitHub Releases. They are not tracked in this repository, and their
-Rust source code is not included here; download the release zip (or place your
-own copies next to `pawcord-auto.py`). Verify the downloaded zip against
-`SHA256SUMS.txt` from the same release.
+The Rust workspace in `native/` builds both Windows x64 artifacts:
+
+```powershell
+cargo build --release --manifest-path native/Cargo.toml
+# outputs: native/target/release/launcher.exe and payload.dll
+```
+
+`launcher.exe` and `payload.dll` are distributed through GitHub Releases. They
+are not tracked in git (the binary outputs stay ignored); download the release
+zip or build them from `native/` and place them next to `pawcord-auto.py`.
+Verify the downloaded zip against `SHA256SUMS.txt` from the same release.
 
 ## Requirements
 
@@ -158,7 +170,10 @@ Discord Phoenix install.
 - Each evaluator's first 3 bytes are patched to `mov al, 1; ret`
   (`b0 01 c3`), so the experiment always evaluates as enabled.
 - `payload.dll`'s `locate()` stub is updated to return the main evaluator
-  offset, so its in-memory patch lands on the right function.
+  offset, so its in-memory patch lands on the right function. In the current
+  payload layout the stub is a `PAWCORD_GATE_STUB` marker found by searching
+  the DLL bytes; older v1.0.0 builds used a fixed offset/legacy prologue and
+  the patcher still supports them.
 - If no Phoenix install is found, `launcher.exe` asks Discord's stable manifest
   for Phoenix and downloads it automatically (about 200 MB).
 - Files are written atomically through a temp file + replace, so a crash
@@ -189,9 +204,21 @@ new build.
 python -m pip install -r requirements.txt
 python -m unittest discover -s tests -v
 python pawcord-auto.py --dry-run
+
+cargo build --release --manifest-path native/Cargo.toml
 ```
 
-Build a release zip locally from `launcher.exe`, `payload.dll` and the scripts:
+`native/` is a Cargo workspace with `launcher` (Phoenix discovery/download,
+suspended `CreateProcessW` + `QueueUserAPC(LoadLibraryW)` injection, result
+parsing) and `payload` (cdylib: PE validation, logging, in-memory `b0 01 c3`
+gate patch). The source was reconstructed with REA/Ghidra from the v1.0.0
+binaries; see the note in "Where to get the files" about the unreconstructed
+theme recolour engine.
+
+Build a release zip locally from `launcher.exe`, `payload.dll` and the scripts
+(the script rebuilds `native/` first unless `-SkipNativeBuild` is passed; pass
+`-SkipNativeBuild` to package the existing root binaries such as the v1.0.0
+release payload):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\package-release.ps1

@@ -1,0 +1,3 @@
+[workspace]
+members = ["launcher", "payload"]
+resolver = "2"

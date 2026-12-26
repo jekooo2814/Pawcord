@@ -284,9 +284,30 @@ def patch_exe(exe_path, evaluators, dry_run: bool = False):
     return changed
 
 
+def find_stub_offset(payload_data: bytes):
+    """Find the gate stub marker; older builds put it at STUB_OFFSET."""
+    offset = payload_data.find(STUB_MARKER)
+    if offset >= 0:
+        return offset
+    if bytes(payload_data[STUB_OFFSET:STUB_OFFSET + len(STUB_LOCATE_PROLOGUE)]) == STUB_LOCATE_PROLOGUE:
+        return STUB_OFFSET
+    return -1
+
+
 def render_payload(payload_data: bytes, primary_va: int, base: int) -> bytes:
     """Return payload.dll with the locate stub and flag bytes patched."""
-    required = max(STUB_OFFSET + STUB_SIZE, max(PAYLOAD_FLAG_OFFSETS) + 1)
+    if len(payload_data) < 0x20:
+        raise ValueError(f"payload.dll is too small ({len(payload_data)} bytes)")
+
+    stub_offset = find_stub_offset(payload_data)
+    if stub_offset < 0:
+        if len(payload_data) < STUB_OFFSET + len(STUB_LOCATE_PROLOGUE):
+            raise ValueError(f"payload.dll is too small ({len(payload_data)} bytes)")
+        raise RuntimeError("payload.dll layout is unexpected")
+
+    required = stub_offset + STUB_SIZE
+    if stub_offset == STUB_OFFSET:
+        required = max(required, max(PAYLOAD_FLAG_OFFSETS) + 1)
     if len(payload_data) < required:
         raise ValueError(f"payload.dll is too small ({len(payload_data)} bytes, need {required})")
 
@@ -295,17 +316,18 @@ def render_payload(payload_data: bytes, primary_va: int, base: int) -> bytes:
         raise ValueError(f"evaluator RVA {rva:#x} does not fit in 32 bits")
 
     p = bytearray(payload_data)
-    if bytes(p[STUB_OFFSET:STUB_OFFSET + len(STUB_MARKER)]) != STUB_MARKER:
-        if bytes(p[STUB_OFFSET:STUB_OFFSET + len(STUB_LOCATE_PROLOGUE)]) != STUB_LOCATE_PROLOGUE:
-            raise RuntimeError("payload.dll layout is unexpected")
+    if bytes(p[stub_offset:stub_offset + len(STUB_MARKER)]) != STUB_MARKER:
         stub = STUB_MARKER + struct.pack("<I", rva) + b"\xc3"
-        p[STUB_OFFSET:STUB_OFFSET + len(stub)] = stub
+        p[stub_offset:stub_offset + len(stub)] = stub
     else:
-        p[STUB_OFFSET + len(STUB_MARKER):STUB_OFFSET + len(STUB_MARKER) + 4] = struct.pack("<I", rva)
+        p[stub_offset + len(STUB_MARKER):stub_offset + len(STUB_MARKER) + 4] = struct.pack("<I", rva)
 
-    for off in PAYLOAD_FLAG_OFFSETS:
-        if p[off] == PAYLOAD_FLAG_ORIGINAL:
-            p[off] = PAYLOAD_FLAG_PATCHED
+    # Older payload.dll builds baked 0x02 into the patch bytes/log string;
+    # force those to 0x01 only when the legacy fixed layout is in use.
+    if stub_offset == STUB_OFFSET:
+        for off in PAYLOAD_FLAG_OFFSETS:
+            if off < len(p) and p[off] == PAYLOAD_FLAG_ORIGINAL:
+                p[off] = PAYLOAD_FLAG_PATCHED
     return bytes(p)
 
 

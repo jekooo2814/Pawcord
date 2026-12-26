@@ -69,6 +69,18 @@ class PayloadTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             pawcord_auto.render_payload(b"\0" * 16, 0x1508CB75C, 0x140000000)
 
+    def test_render_payload_finds_marker_anywhere(self):
+        data = bytearray(max(0x56E7D + 0x10, 0x20000))
+        offset = 0x1BE61
+        data[offset:offset + len(pawcord_auto.STUB_MARKER)] = pawcord_auto.STUB_MARKER
+        data[offset + len(pawcord_auto.STUB_MARKER) + 4] = 0xC3
+        primary = 0x1508CB75C
+        patched = pawcord_auto.render_payload(bytes(data), primary, 0x140000000)
+        marker_len = len(pawcord_auto.STUB_MARKER)
+        self.assertEqual(patched[offset + marker_len:offset + marker_len + 4],
+                         (primary - 0x140000000).to_bytes(4, "little"))
+        self.assertEqual(patched[offset + marker_len + 4], 0xC3)
+
 
 class HelperTests(unittest.TestCase):
     def test_va_to_file_off(self):

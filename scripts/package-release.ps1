@@ -1,11 +1,21 @@
 param(
-    [string]$OutputDir = "dist"
+    [string]$OutputDir = "dist",
+    [switch]$SkipNativeBuild
 )
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 Push-Location $root
 try {
+    if (-not $SkipNativeBuild) {
+        cargo build --release --manifest-path native\Cargo.toml
+        if ($LASTEXITCODE -ne 0) {
+            throw "cargo build failed"
+        }
+        Copy-Item -LiteralPath native\target\release\launcher.exe -Destination launcher.exe -Force
+        Copy-Item -LiteralPath native\target\release\payload.dll -Destination payload.dll -Force
+    }
+
     $files = @(
         "Pawcord Auto.bat",
         "pawcord-auto.py",
