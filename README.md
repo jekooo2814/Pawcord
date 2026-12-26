@@ -9,6 +9,49 @@ screen.
 > any time, and modifying the client may violate Discord's Terms of Service.
 > Use at your own discretion.
 
+## What this does, in plain terms
+
+- **Lets Phoenix open without Nitro / paid access.** Phoenix normally shows a
+  "No Access" screen because of Discord's `phoenix-app-access` experiment. Pawcord
+  patches that local access check so the client opens normally.
+- **Nothing about your account is changed.** No login, token, password, payment
+  method or server-side data is touched. Everything happens locally on your PC.
+- **Works on your own installed client.** You still sign into Discord normally
+  inside Phoenix; Pawcord only removes the local "No Access" gate.
+- **Survives Discord updates.** Discord re-downloads Phoenix after updates, so
+  just run `Pawcord Auto.bat` again; it finds the new build automatically.
+- **Optional theme/colors:** `payload.dll` also carries Pawcord's in-client
+  theme patching on top of the access-gate fix.
+
+## Quick start (for non-technical users)
+
+1. Download the latest `Pawcord.zip` **and** `SHA256SUMS.txt` from the repo's
+   Releases page.
+2. Verify the zip (optional but recommended) and extract it to a normal folder,
+   for example `C:\Pawcord`. Do not extract it inside the Discord folder.
+3. Install **Python 3.10+** from https://www.python.org/downloads/ and tick
+   "Add python.exe to PATH".
+4. Open a terminal in the Pawcord folder and install the two dependencies once:
+
+   ```powershell
+   python -m pip install -r requirements.txt
+   ```
+
+5. Fully quit Discord: right-click the tray icon -> Quit, and make sure no
+   `Discord.exe` is running in Task Manager.
+6. Double-click **`Pawcord Auto.bat`**. It patches the installed Phoenix build,
+   prepares `payload.dll` and launches Phoenix. The first run also creates a
+   backup in `backup/`.
+7. From then on, always start Phoenix through **`Pawcord Auto.bat`**.
+8. If you want to undo everything, close Discord and run:
+
+   ```powershell
+   python pawcord-auto.py --restore
+   ```
+
+That is the whole flow: install dependencies once, close Discord, double-click
+`Pawcord Auto.bat`. No Nitro or subscription is required.
+
 ## Files
 
 | File | What it is |
@@ -80,6 +123,8 @@ Discord Phoenix install.
   (`b0 01 c3`), so the experiment always evaluates as enabled.
 - `payload.dll`'s `locate()` stub is updated to return the main evaluator
   offset, so its in-memory patch lands on the right function.
+- If no Phoenix install is found, `launcher.exe` asks Discord's stable manifest
+  for Phoenix and downloads it automatically (about 200 MB).
 - Files are written atomically through a temp file + replace, so a crash
   mid-write cannot truncate `Discord.exe`.
 
