@@ -23,11 +23,12 @@ screen.
   `native/` (see [Development](#development)) or copy both binaries from the
   release zip next to `pawcord-auto.py`.
 - The Rust source in `native/` was reconstructed from the released v1.0.0
-  binaries using REA/Ghidra. The access-gate patch, launcher injection, Phoenix
-  download and log reporting are reconstructed. The optional theme/colour
-  recolour engine in v1.0.0 (`recolor.rs`/`SemanticColors` analysis) is not
-  fully reproduced; rebuilding from this source leaves the colour palette
-  unchanged while the v1.0.0 release binary still applies themes. Verify
+  binaries using REA/Ghidra. It includes the access-gate patch, launcher
+  injection, Phoenix download, logging, the `:root` theme.css parser, the
+  `SemanticColors::get`/`get_mut` scanner, and the `retour` hooks that apply
+  colours when those functions are found. On Phoenix `2.0.102170` the lookup
+  finds no direct code references and reports the same "could not locate
+  SemanticColors::get and get_mut" message as the v1.0.0 binary does. Verify
   downloaded releases against the matching `SHA256SUMS.txt`.
 
 ## What this does, in plain terms
@@ -44,9 +45,11 @@ screen.
   binary.
 - **Survives Discord updates.** Discord re-downloads Phoenix after updates, so
   just run `Pawcord Auto.bat` again; it finds the new build automatically.
-- **Optional theme/colors:** `payload.dll` also carries Pawcord's in-client
-  theme patching on top of the access-gate fix. (Present in the v1.0.0 release
-  binary; the reconstructed source only logs theme colours for now.)
+- **Optional theme/colors:** `payload.dll` reads `%LOCALAPPDATA%\Pawcord\theme.css`
+  (`:root { --token: #rrggbb; }`, optional `/* @name ... @author ... */`
+  metadata) and hooks `SemanticColors::get`/`get_mut` with `retour` when it
+  can resolve them. On current Phoenix builds it logs the same lookup failure
+  as v1.0.0 and Discord opens normally without the theme.
 
 ## Quick start (for non-technical users)
 
@@ -211,9 +214,10 @@ cargo build --release --manifest-path native/Cargo.toml
 `native/` is a Cargo workspace with `launcher` (Phoenix discovery/download,
 suspended `CreateProcessW` + `QueueUserAPC(LoadLibraryW)` injection, result
 parsing) and `payload` (cdylib: PE validation, logging, in-memory `b0 01 c3`
-gate patch). The source was reconstructed with REA/Ghidra from the v1.0.0
-binaries; see the note in "Where to get the files" about the unreconstructed
-theme recolour engine.
+gate patch, theme parser, iced-x86 SemanticColors scanner and retour hooks).
+The source was reconstructed with REA/Ghidra from the v1.0.0 binaries; the
+theme module reproduces the v1.0.0 lookup and failure path on Phoenix
+`2.0.102170` (no direct token references).
 
 Build a release zip locally from `launcher.exe`, `payload.dll` and the scripts
 (the script rebuilds `native/` first unless `-SkipNativeBuild` is passed; pass

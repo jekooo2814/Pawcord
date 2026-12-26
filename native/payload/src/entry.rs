@@ -12,7 +12,7 @@ use windows_sys::Win32::System::LibraryLoader::{GetModuleFileNameW, GetModuleHan
 use windows_sys::Win32::System::Memory::{VirtualProtect, PAGE_EXECUTE_READWRITE};
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetCurrentProcessId};
 
-use crate::{locate, scan, theme};
+use crate::{locate, recolor, scan};
 
 const PATCH: [u8; 3] = [0xb0, 0x01, 0xc3]; // mov al, 1; ret
 
@@ -141,8 +141,16 @@ pub fn run() {
                 log(&format!("config folder {}", config.display()));
 
                 apply_gate(base, image.size_of_image);
-                theme::load_and_report(&config);
-                log("loaded");
+                let loaded = match recolor::load_and_report(&config) {
+                    Some(theme) => recolor::apply_recolor(base, &image, &theme),
+                    None => {
+                        log("no colors to apply");
+                        true
+                    }
+                };
+                if loaded {
+                    log("loaded");
+                }
             }
             Err(err) => {
                 log(&format!("failed: {err}"));

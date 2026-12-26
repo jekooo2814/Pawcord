@@ -6,7 +6,9 @@
 
 mod entry;
 mod locate;
+mod recolor;
 mod scan;
-mod theme;
 
 pub use entry::DllMain;
+
+
