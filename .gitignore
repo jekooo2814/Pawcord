@@ -1,4 +1,25 @@
-AGENTS.md
-backup/
+# Python
 __pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Local tooling / personal notes
+AGENTS.md
+
+# Runtime data
+backup/
+dist/
 *.log
+
+# Binary artifacts (distributed via Releases, not tracked)
+*.exe
+*.dll
+*.zip
+
+# OS / editors
+Thumbs.db
+.DS_Store
+.vscode/
+.idea/

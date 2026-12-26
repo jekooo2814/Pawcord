@@ -7,11 +7,17 @@ payload.dll's locate stub at the main evaluator, then starts launcher.exe.
 Run after every Discord update. Idempotent.
 """
 
+from __future__ import annotations
+
+import argparse
+import bisect
 import os
 import re
+import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -26,7 +32,16 @@ BACKUP_DIR = HERE / "backup"
 
 PATCH_BYTES = b"\xb0\x01\xc3"  # mov al, 1; ret
 STUB_MARKER = bytes.fromhex("48 c7 01 fe ff ff ff 48 c7 41 08")
+STUB_OFFSET = 0xD0A0
+STUB_LOCATE_PROLOGUE = b"\x55\x41\x57"
+STUB_SIZE = len(STUB_MARKER) + 4 + 1  # marker + imm32 rva + ret
+# Flag bytes toggled from 0x02 to 0x01 in the shipped payload.dll layout.
+PAYLOAD_FLAG_OFFSETS = (0x6DE2, 0x6E3C, 0x56E7D)
+PAYLOAD_FLAG_ORIGINAL = 0x02
+PAYLOAD_FLAG_PATCHED = 0x01
+
 EXPERIMENT_RE = re.compile(rb"20\d\d-\d\d-phoenix-app-access(?:-desktop)?")
+PHOENIX_VERSION_RE = re.compile(r"phoenix-(\d+(?:\.\d+)*)")
 KNOWN_EXPERIMENTS = [
     b"2026-11-phoenix-app-access",
     b"2026-12-phoenix-app-access",
@@ -40,11 +55,19 @@ KNOWN_EXPERIMENTS = [
 ]
 
 
-def latest_phoenix():
-    cands = [p for p in DISCORD_ROOT.glob("phoenix-*") if (p / "Discord.exe").is_file()]
+def parse_phoenix_version(name: str) -> tuple[int, ...]:
+    match = PHOENIX_VERSION_RE.search(name)
+    if not match:
+        return ()
+    return tuple(int(part) for part in match.group(1).split("."))
+
+
+def latest_phoenix(root: Path = DISCORD_ROOT) -> Path:
+    root = Path(root)
+    cands = [p for p in root.glob("phoenix-*") if (p / "Discord.exe").is_file()]
     if not cands:
-        sys.exit("No Phoenix build found under " + str(DISCORD_ROOT))
-    cands.sort(key=lambda p: tuple(int(x) for x in re.findall(r"\d+", p.name)))
+        raise RuntimeError("No Phoenix build found under " + str(root))
+    cands.sort(key=lambda p: (parse_phoenix_version(p.name), p.name))
     return cands[-1] / "Discord.exe"
 
 
@@ -80,7 +103,9 @@ def find_evaluators(exe_path):
     base = pe.OPTIONAL_HEADER.ImageBase
     sections = read_sections(pe)
 
-    text = [s for s in sections if s[0] == ".text"][0]
+    text = next((s for s in sections if s[0] == ".text"), None)
+    if text is None:
+        raise RuntimeError(".text section not found")
     _, tva, _, traw, trs, _ = text
     code = exe_data[traw:traw + trs]
 
@@ -88,7 +113,6 @@ def find_evaluators(exe_path):
     starts = [r[0] for r in ranges]
 
     def find_func(rva):
-        import bisect
         i = bisect.bisect_right(starts, rva) - 1
         if i >= 0 and ranges[i][0] <= rva < ranges[i][1]:
             return ranges[i]
@@ -109,8 +133,13 @@ def find_evaluators(exe_path):
         arr = np.frombuffer(rawdata[:n8], dtype="<u8")
         segs.append((base + sva, arr, rawdata))
 
-    image_end = max(base + sva + srs for _n, sva, _vs, _r, srs, isexec in sections if not isexec)
+    non_exec = [s for s in sections if not s[5]]
+    if not non_exec:
+        raise RuntimeError("no data sections found")
+    image_end = max(base + sva + srs for _n, sva, _vs, _r, srs, _ in non_exec)
     ro = [s for s in sections if s[0] == ".rdata"]
+    if not ro:
+        raise RuntimeError(".rdata section not found")
     image_start = base + ro[0][1]
 
     names = set(EXPERIMENT_RE.findall(exe_data))
@@ -206,86 +235,201 @@ def va_to_file_off(sections, base, va):
     raise ValueError(hex(va))
 
 
-def patch_exe(exe_path, evaluators):
-    exe_data = bytearray(Path(exe_path).read_bytes())
-    pe = pefile.PE(str(exe_path), fast_load=True)
+def atomic_write(path: Path, data: bytes) -> None:
+    """Write via a sibling temp file and replace so a crash can't truncate the target."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        if path.exists():
+            shutil.copystat(path, tmp)
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def backup_once(path: Path, backup_name: str) -> Path:
+    BACKUP_DIR.mkdir(exist_ok=True)
+    bak = BACKUP_DIR / backup_name
+    if not bak.exists():
+        shutil.copy2(path, bak)
+    return bak
+
+
+def patch_exe(exe_path, evaluators, dry_run: bool = False):
+    exe_path = Path(exe_path)
+    exe_data = exe_path.read_bytes()
+    pe = pefile.PE(data=exe_data, fast_load=True)
     base = pe.OPTIONAL_HEADER.ImageBase
     sections = read_sections(pe)
+    buf = bytearray(exe_data)
 
     changed = False
     for va in evaluators:
         off = va_to_file_off(sections, base, va)
-        if bytes(exe_data[off:off + 3]) != PATCH_BYTES:
-            exe_data[off:off + 3] = PATCH_BYTES
+        if off < 0 or off + len(PATCH_BYTES) > len(buf):
+            raise ValueError(f"patch offset {off:#x} is outside {exe_path.name}")
+        if bytes(buf[off:off + len(PATCH_BYTES)]) != PATCH_BYTES:
+            buf[off:off + len(PATCH_BYTES)] = PATCH_BYTES
             changed = True
-    if changed:
-        BACKUP_DIR.mkdir(exist_ok=True)
-        import shutil
-        bak = BACKUP_DIR / f"Discord-{Path(exe_path).parent.name}.exe.orig"
-        if not bak.exists():
-            shutil.copy2(exe_path, bak)
-        with open(exe_path, "r+b") as f:
-            f.write(exe_data)
+    if changed and not dry_run:
+        backup_once(exe_path, f"Discord-{exe_path.parent.name}.exe.orig")
+        atomic_write(exe_path, bytes(buf))
     return changed
 
 
-def patch_payload(primary_va, base):
-    p = bytearray(PAYLOAD.read_bytes())
-    if bytes(p[0xD0A0:0xD0A0 + len(STUB_MARKER)]) != STUB_MARKER:
-        if p[0xD0A0:0xD0A0 + 3] == b"\x55\x41\x57":
-            import shutil
-            BACKUP_DIR.mkdir(exist_ok=True)
-            bak = BACKUP_DIR / "payload.dll.orig"
-            if not bak.exists():
-                shutil.copy2(PAYLOAD, bak)
-            stub = STUB_MARKER + struct.pack("<I", primary_va - base) + b"\xc3"
-            p[0xD0A0:0xD0A0 + 16] = stub
-        else:
+def render_payload(payload_data: bytes, primary_va: int, base: int) -> bytes:
+    """Return payload.dll with the locate stub and flag bytes patched."""
+    required = max(STUB_OFFSET + STUB_SIZE, max(PAYLOAD_FLAG_OFFSETS) + 1)
+    if len(payload_data) < required:
+        raise ValueError(f"payload.dll is too small ({len(payload_data)} bytes, need {required})")
+
+    rva = primary_va - base
+    if not 0 <= rva <= 0xFFFFFFFF:
+        raise ValueError(f"evaluator RVA {rva:#x} does not fit in 32 bits")
+
+    p = bytearray(payload_data)
+    if bytes(p[STUB_OFFSET:STUB_OFFSET + len(STUB_MARKER)]) != STUB_MARKER:
+        if bytes(p[STUB_OFFSET:STUB_OFFSET + len(STUB_LOCATE_PROLOGUE)]) != STUB_LOCATE_PROLOGUE:
             raise RuntimeError("payload.dll layout is unexpected")
+        stub = STUB_MARKER + struct.pack("<I", rva) + b"\xc3"
+        p[STUB_OFFSET:STUB_OFFSET + len(stub)] = stub
     else:
-        p[0xD0A0 + 11:0xD0A0 + 15] = struct.pack("<I", primary_va - base)
+        p[STUB_OFFSET + len(STUB_MARKER):STUB_OFFSET + len(STUB_MARKER) + 4] = struct.pack("<I", rva)
 
-    if p[0x6DE2] == 0x02:
-        p[0x6DE2] = 0x01
-    if p[0x6E3C] == 0x02:
-        p[0x6E3C] = 0x01
-    if p[0x56E7D] == 0x02:
-        p[0x56E7D] = 0x01
-
-    with open(PAYLOAD, "r+b") as f:
-        f.write(p)
-    discord_payload = DISCORD_ROOT / "payload.dll"
-    if discord_payload.exists():
-        with open(discord_payload, "r+b") as f:
-            f.write(p)
+    for off in PAYLOAD_FLAG_OFFSETS:
+        if p[off] == PAYLOAD_FLAG_ORIGINAL:
+            p[off] = PAYLOAD_FLAG_PATCHED
+    return bytes(p)
 
 
-def main():
-    running = subprocess.run(
-        ["tasklist", "/FI", "IMAGENAME eq Discord.exe", "/NH"],
-        capture_output=True, text=True
-    ).stdout.lower()
-    if "discord.exe" in running:
-        print("Discord is running - close it completely (tray too), then run again.")
+def write_payload(payload_path: Path, original: bytes, patched: bytes, discord_root: Path) -> bool:
+    changed = patched != original
+    if changed:
+        backup_once(payload_path, "payload.dll.orig")
+        atomic_write(payload_path, patched)
+
+    target = Path(discord_root) / "payload.dll"
+    if target.exists() and target.read_bytes() != patched:
+        atomic_write(target, patched)
+    return changed
+
+
+def discord_running() -> bool:
+    try:
+        result = subprocess.run(
+            ["tasklist", "/FI", "IMAGENAME eq Discord.exe", "/NH"],
+            capture_output=True, text=True
+        )
+    except OSError:
+        return False
+    return "discord.exe" in result.stdout.lower()
+
+
+def restore_backups(discord_root: Path = DISCORD_ROOT) -> int:
+    exe = latest_phoenix(discord_root)
+    restored = False
+
+    exe_bak = BACKUP_DIR / f"Discord-{exe.parent.name}.exe.orig"
+    if exe_bak.is_file():
+        atomic_write(exe, exe_bak.read_bytes())
+        print(f"Restored {exe} from {exe_bak.name}")
+        restored = True
+    else:
+        print(f"No Discord.exe backup for {exe.parent.name} in {BACKUP_DIR}")
+
+    payload_bak = BACKUP_DIR / "payload.dll.orig"
+    if payload_bak.is_file():
+        data = payload_bak.read_bytes()
+        atomic_write(PAYLOAD, data)
+        target = Path(discord_root) / "payload.dll"
+        if target.exists():
+            atomic_write(target, data)
+        print("Restored payload.dll from backup")
+        restored = True
+    else:
+        print(f"No payload.dll backup in {BACKUP_DIR}")
+
+    return 0 if restored else 1
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Patch Discord Phoenix and launch Pawcord.")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="show evaluators and validate payload layout without modifying files")
+    parser.add_argument("--restore", action="store_true",
+                        help="restore Discord.exe and payload.dll from backup/")
+    parser.add_argument("--no-launch", action="store_true",
+                        help="apply the patch but do not start launcher.exe")
+    parser.add_argument("--discord-root", type=Path, default=None, metavar="DIR",
+                        help="override the Discord install root (default: %%LOCALAPPDATA%%\\Discord)")
+    return parser
+
+
+def run(args: argparse.Namespace) -> int:
+    root = args.discord_root or DISCORD_ROOT
+
+    if args.restore:
+        if discord_running():
+            print("Discord is running - close it completely (tray too), then run again.")
+            return 1
+        return restore_backups(root)
+
+    exe = latest_phoenix(root)
+    print("Phoenix build:", exe.parent.name)
+
+    if not args.dry_run and not args.no_launch and not LAUNCHER.is_file():
+        print(f"Error: {LAUNCHER} not found", file=sys.stderr)
         return 1
 
-    exe = latest_phoenix()
-    print("Phoenix build:", exe.parent.name)
     evaluators = find_evaluators(exe)
     if not evaluators:
-        sys.exit("Could not find any phoenix-app-access evaluator in " + str(exe))
+        print("Error: could not find any phoenix-app-access evaluator in " + str(exe),
+              file=sys.stderr)
+        return 1
     for va, (exps, count) in sorted(evaluators.items()):
         print(f"  evaluator {va:#x}  ({', '.join(sorted(exps))}), {count} refs")
-    changed = patch_exe(exe, {va for va in evaluators})
-    print("Discord.exe patched." if changed else "Discord.exe already patched.")
 
     pe = pefile.PE(str(exe), fast_load=True)
     base = pe.OPTIONAL_HEADER.ImageBase
     primary = max(evaluators, key=lambda va: evaluators[va][1])
-    patch_payload(primary, base)
+
+    payload_original = PAYLOAD.read_bytes()
+    payload_patched = render_payload(payload_original, primary, base)
+
+    if args.dry_run:
+        changed = patch_exe(exe, set(evaluators), dry_run=True)
+        print("Discord.exe " + ("would be patched." if changed else "already patched."))
+        print("payload.dll -> gate offset", hex(primary - base))
+        return 0
+
+    if discord_running():
+        print("Discord is running - close it completely (tray too), then run again.")
+        return 1
+
+    changed = patch_exe(exe, set(evaluators))
+    print("Discord.exe patched." if changed else "Discord.exe already patched.")
+    write_payload(PAYLOAD, payload_original, payload_patched, root)
     print("payload.dll -> gate offset", hex(primary - base))
 
+    if args.no_launch:
+        return 0
     return subprocess.call([str(LAUNCHER)], cwd=str(HERE))
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    try:
+        return run(args)
+    except (OSError, RuntimeError, ValueError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":
