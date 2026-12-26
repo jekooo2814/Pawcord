@@ -11,13 +11,16 @@ screen.
 
 ## What this does, in plain terms
 
-- **Lets Phoenix open without Nitro / paid access.** Phoenix normally shows a
-  "No Access" screen because of Discord's `phoenix-app-access` experiment. Pawcord
-  patches that local access check so the client opens normally.
-- **Nothing about your account is changed.** No login, token, password, payment
-  method or server-side data is touched. Everything happens locally on your PC.
+- **Fixes the local "No Access" screen in Phoenix.** Phoenix shows "No Access"
+  when Discord's client-side `phoenix-app-access` experiment gate evaluates as
+  disabled. Pawcord patches that local check inside your installed client so
+  it opens normally.
+- **Local-only client patch.** It does not change your Discord account,
+  subscription, roles, or server-side entitlements. Pawcord reads no login,
+  token, password or payment data.
 - **Works on your own installed client.** You still sign into Discord normally
-  inside Phoenix; Pawcord only removes the local "No Access" gate.
+  inside Phoenix; Pawcord only changes the local access check in the client
+  binary.
 - **Survives Discord updates.** Discord re-downloads Phoenix after updates, so
   just run `Pawcord Auto.bat` again; it finds the new build automatically.
 - **Optional theme/colors:** `payload.dll` also carries Pawcord's in-client
@@ -50,7 +53,18 @@ screen.
    ```
 
 That is the whole flow: install dependencies once, close Discord, double-click
-`Pawcord Auto.bat`. No Nitro or subscription is required.
+`Pawcord Auto.bat`. The patch stays entirely on your machine and does not modify
+your Discord account or anything stored on Discord's servers.
+
+## Scope and compliance
+
+- Unofficial, non-commercial project. No Discord logos, assets or binaries are
+  bundled; `Pawcord.zip` contains only Pawcord's own script, prebuilt
+  `launcher.exe` and `payload.dll`, and documentation.
+- Does not bypass Discord authentication, read credentials/tokens, make network
+  requests of its own, or alter server-side permissions.
+- Patches only the locally installed Phoenix client and creates a backup in
+  `backup/` so you can restore it with `--restore`.
 
 ## Files
 
